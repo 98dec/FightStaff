@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light" />
+<link rel="icon" href="data:," />
+<title>送封包</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #fff;
+    color: #000;
+    font-family: sans-serif;
+    font-size: 16px;
+    line-height: 1.5;
+    padding: 16px;
+    padding-bottom: calc(16px + max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px)));
+  }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  label { display: block; margin: 12px 0 4px; }
+  textarea {
+    width: 100%;
+    min-height: 90px;
+    font-family: monospace;
+    font-size: 14px;
+    padding: 8px;
+  }
+  select, button { min-height: 40px; font-size: 16px; padding: 6px 14px; }
+  .group label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    margin: 0;
+    cursor: pointer;
+  }
+  .group input[type="checkbox"] { width: 20px; height: 20px; flex: none; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 8px; }
+  #status { margin: 8px 0; }
+  pre {
+    border: 1px solid #999;
+    padding: 8px;
+    min-height: 200px;
+    max-height: 60vh;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+    font-size: 13px;
+    margin: 0;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>送封包</h1>
+
+  <label for="payload">封包內容</label>
+  <textarea id="payload">{"message":"test"}</textarea>
+
+  <label for="method">方法</label>
+  <select id="method">
+    <option value="POST" selected>POST</option>
+    <option value="GET">GET</option>
+  </select>
+
+  <div class="group" id="groups"></div>
+
+  <div class="buttons">
+    <button id="send" type="button">送出</button>
+    <button id="stop" type="button" disabled>停止</button>
+    <button id="clear" type="button">清除紀錄</button>
+  </div>
+
+  <p id="status">輪次 0／已送 0／成功 0／失敗 0</p>
+
+  <pre id="log" aria-label="紀錄"></pre>
+</main>
+
+<script>
+var GROUPS = [
+  { name: "參謀忠誠航空", count: 1000, url: function (i) { return "https://api.example/taiju/aviation/civil-" + i; } },
+  { name: "參謀飛彈指揮室", count: 1000, url: function (i) { return "https://api.taiju.example/msl-room/" + i; } },
+  { name: "參謀黑令旗", count: 9, url: function (i) { return "https://api.example/taiju/investigation/" + i; } },
+  { name: "參謀神武衛", count: 9, url: function (i) { return "https://api.example/advisor/shenwuwei/" + i; } },
+  { name: "參謀神機營", count: 9, url: function (i) { return "https://api.example/advisor/pink-military/" + i; } },
+  { name: "參謀卡桑旅", count: 9, url: function (i) { return "https://api.example/taiju/kasang/" + i; } },
+  { name: "參謀主任令", count: 1, url: function () { return "https://api.example/chief-staff/order"; } }
+];
+
+var groupsEl = document.getElementById("groups");
+var payloadEl = document.getElementById("payload");
+var methodEl = document.getElementById("method");
+var sendBtn = document.getElementById("send");
+var stopBtn = document.getElementById("stop");
+var clearBtn = document.getElementById("clear");
+var statusEl = document.getElementById("status");
+var logEl = document.getElementById("log");
+
+var checkboxes = GROUPS.map(function (g, idx) {
+  var label = document.createElement("label");
+  var box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = true;
+  box.addEventListener("change", updateIdleStatus);
+  label.appendChild(box);
+  label.appendChild(document.createTextNode(g.name + "（" + g.count + " 個）"));
+  groupsEl.appendChild(label);
+  return box;
+});
+
+var sending = false;
+var stopped = false;
+var round = 0, sent = 0, ok = 0, fail = 0;
+
+function showStatus() {
+  statusEl.textContent = "輪次 " + round + "／已送 " + sent + "／成功 " + ok + "／失敗 " + fail;
+}
+
+function updateIdleStatus() {
+  if (sending) return;
+  round = 0; sent = 0; ok = 0; fail = 0;
+  showStatus();
+}
+
+function buildList() {
+  var list = [];
+  GROUPS.forEach(function (g, gi) {
+    if (!checkboxes[gi].checked) return;
+    for (var i = 1; i <= g.count; i++) {
+      list.push({
+        name: g.count > 1 ? g.name + "-" + i : g.name,
+        url: g.url(i)
+      });
+    }
+  });
+  return list;
+}
+
+function logLine(text) {
+  logEl.appendChild(document.createTextNode(text + "\n"));
+  // 只保留最後約 300 行，避免一直送時頁面卡死。
+  while (logEl.childNodes.length > 300) {
+    logEl.removeChild(logEl.firstChild);
+  }
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function sendOne(item) {
+  // 本機模擬送出：不連線，每筆延遲約 5ms 後顯示成功。
+  return new Promise(function (resolve) {
+    setTimeout(function () {
+      sent++;
+      ok++;
+      logLine(item.name + " " + item.url + " 成功");
+      showStatus();
+      resolve();
+    }, 5);
+  });
+}
+
+function runRound(list) {
+  var next = 0;
+  function worker() {
+    if (stopped || next >= list.length) return Promise.resolve();
+    var item = list[next++];
+    return sendOne(item).then(worker);
+  }
+  var workers = [];
+  for (var w = 0; w < 5; w++) workers.push(worker());
+  return Promise.all(workers);
+}
+
+function runLoop() {
+  if (stopped) return Promise.resolve();
+  var list = buildList();
+  if (list.length === 0) {
+    logLine("未勾選任何 API，未送出。");
+    return Promise.resolve();
+  }
+  round++;
+  showStatus();
+  // 一輪送完自動接下一輪，直到按「停止」才停。
+  return runRound(list).then(runLoop);
+}
+
+sendBtn.addEventListener("click", function () {
+  if (sending) return;
+  if (buildList().length === 0) {
+    logLine("未勾選任何 API，未送出。");
+    return;
+  }
+  sending = true;
+  stopped = false;
+  round = 0; sent = 0; ok = 0; fail = 0;
+  showStatus();
+  sendBtn.disabled = true;
+  stopBtn.disabled = false;
+
+  runLoop().then(function () {
+    sending = false;
+    sendBtn.disabled = false;
+    stopBtn.disabled = true;
+    if (stopped) logLine("已停止。");
+    showStatus();
+  });
+});
+
+stopBtn.addEventListener("click", function () {
+  if (!sending) return;
+  stopped = true;
+});
+
+clearBtn.addEventListener("click", function () {
+  logEl.textContent = "";
+  if (!sending) updateIdleStatus();
+});
+
+updateIdleStatus();
+</script>
+</body>
+</html>
